@@ -16,6 +16,7 @@ class Config:
     eos: int = -1
     kvcache_block_size: int = 256
     num_kvcache_blocks: int = -1
+    num_cpu_blocks: int = -1  # CPU缓存block数，-1表示自动计算（GPU block数的2倍）
 
     def __post_init__(self):
         assert os.path.isdir(self.model)

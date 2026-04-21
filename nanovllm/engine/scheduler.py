@@ -7,11 +7,19 @@ from nanovllm.engine.block_manager import BlockManager
 
 class Scheduler:
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, model_runner=None):
         self.max_num_seqs = config.max_num_seqs
         self.max_num_batched_tokens = config.max_num_batched_tokens
         self.eos = config.eos
-        self.block_manager = BlockManager(config.num_kvcache_blocks, config.kvcache_block_size)
+        self.model_runner = model_runner
+        kv_cache = model_runner.kv_cache if model_runner else None
+        cpu_block_cache = model_runner.cpu_block_cache if model_runner else None
+        self.block_manager = BlockManager(
+            config.num_kvcache_blocks,
+            config.kvcache_block_size,
+            kv_cache=kv_cache,
+            cpu_block_cache=cpu_block_cache
+        )
         self.waiting: deque[Sequence] = deque()
         self.running: deque[Sequence] = deque()
 
@@ -64,6 +72,7 @@ class Scheduler:
         return scheduled_seqs, False
 
     def preempt(self, seq: Sequence):
+        """抢占一个序列，释放其block（block会被加入free list，下次分配时offload）"""
         seq.status = SequenceStatus.WAITING
         self.block_manager.deallocate(seq)
         self.waiting.appendleft(seq)

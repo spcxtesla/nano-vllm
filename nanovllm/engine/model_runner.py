@@ -6,6 +6,7 @@ from multiprocessing.shared_memory import SharedMemory
 
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
+from nanovllm.engine.cpu_block_cache import CPUBlockCache
 from nanovllm.models.qwen3 import Qwen3ForCausalLM
 from nanovllm.layers.sampler import Sampler
 from nanovllm.utils.context import set_context, get_context, reset_context
@@ -33,6 +34,9 @@ class ModelRunner:
         self.sampler = Sampler()
         self.warmup_model()
         self.allocate_kv_cache()
+        torch.set_default_device("cpu")  # CPU缓存需要在CPU设备上创建
+        self.init_cpu_cache()
+        torch.set_default_device("cuda")  # 切回CUDA继续其他初始化
         if not self.enforce_eager:
             self.capture_cudagraph()
         torch.set_default_device("cpu")
@@ -119,6 +123,25 @@ class ModelRunner:
                 module.k_cache = self.kv_cache[0, layer_id]
                 module.v_cache = self.kv_cache[1, layer_id]
                 layer_id += 1
+
+    def init_cpu_cache(self):
+        """初始化CPU缓存，直接从kv_cache的shape获取参数"""
+        config = self.config
+
+        # 直接从kv_cache获取shape: [2, num_layers, num_blocks, block_size, num_kv_heads, head_dim]
+        _, num_layers, num_gpu_blocks, block_size, num_kv_heads, head_dim = self.kv_cache.shape
+
+        # 确定CPU缓存block数
+        num_cpu_blocks = config.num_cpu_blocks if config.num_cpu_blocks > 0 else num_gpu_blocks
+
+        self.cpu_block_cache = CPUBlockCache(
+            num_blocks=num_cpu_blocks,
+            num_layers=num_layers,
+            block_size=block_size,
+            num_kv_heads=num_kv_heads,
+            head_dim=head_dim,
+            dtype=self.kv_cache.dtype,
+        )
 
     def prepare_block_tables(self, seqs: list[Sequence]):
         max_len = max(len(seq.block_table) for seq in seqs)
@@ -256,3 +279,5 @@ class ModelRunner:
             block_tables=block_tables,
             outputs=outputs,
         )
+
+

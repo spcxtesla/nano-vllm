@@ -141,7 +141,12 @@ class ModelRunner:
             seqlen_q = seq.num_scheduled_tokens
             seqlen_k = seqlen
             end = start + seqlen_q
-            input_ids.extend(seq[start:end])
+            # Clamp end to not exceed sequence length
+            if end > seqlen:
+                end = seqlen
+                seqlen_q = end - start
+            seq_slice = seq[start:end]
+            input_ids.extend(seq_slice)
             positions.extend(range(start, end))
             cu_seqlens_q.append(cu_seqlens_q[-1] + seqlen_q)
             cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
@@ -150,7 +155,8 @@ class ModelRunner:
             if not seq.block_table:    # warmup
                 continue
             start_block = start // self.block_size
-            end_block = (end + self.block_size - 1) // self.block_size
+            num_blocks = (seq.num_tokens + self.block_size - 1) // self.block_size
+            end_block = min((end + self.block_size - 1) // self.block_size, num_blocks)
             for i in range(start_block, end_block):
                 slot_start = seq.block_table[i] * self.block_size
                 if i == start_block:
